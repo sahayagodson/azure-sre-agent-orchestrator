@@ -1,0 +1,305 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.40.2.10011",
+      "templateHash": "16156937687654468671"
+    }
+  },
+  "parameters": {
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Location for all resources"
+      }
+    },
+    "environmentName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the Container Apps Environment (must already exist)"
+      }
+    },
+    "proxyAppName": {
+      "type": "string",
+      "defaultValue": "sre-teams-proxy",
+      "metadata": {
+        "description": "Name for the proxy Container App"
+      }
+    },
+    "containerImage": {
+      "type": "string",
+      "metadata": {
+        "description": "Container image to deploy (ACR path)"
+      }
+    },
+    "srePlatformUrl": {
+      "type": "string",
+      "metadata": {
+        "description": "SRE Agent platform URL (no trailing slash)"
+      }
+    },
+    "srePlatformAudience": {
+      "type": "string",
+      "defaultValue": "59f0a04a-b322-4310-adc9-39ac41e9631e",
+      "metadata": {
+        "description": "SRE platform audience for token acquisition"
+      }
+    },
+    "microsoftAppId": {
+      "type": "string",
+      "metadata": {
+        "description": "Bot App ID (the managed identity client ID)"
+      }
+    },
+    "microsoftAppType": {
+      "type": "string",
+      "defaultValue": "UserAssignedMSI",
+      "metadata": {
+        "description": "Bot App Type"
+      }
+    },
+    "microsoftAppTenantId": {
+      "type": "string",
+      "metadata": {
+        "description": "Tenant ID"
+      }
+    },
+    "userAssignedIdentityResourceId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the user-assigned managed identity"
+      }
+    },
+    "userAssignedIdentityClientId": {
+      "type": "string",
+      "metadata": {
+        "description": "Client ID of the user-assigned managed identity (same as microsoftAppId)"
+      }
+    },
+    "pollIntervalSeconds": {
+      "type": "string",
+      "defaultValue": "4",
+      "metadata": {
+        "description": "Poll interval for Thread API (seconds)"
+      }
+    },
+    "pollTimeoutSeconds": {
+      "type": "string",
+      "defaultValue": "120",
+      "metadata": {
+        "description": "Poll timeout for Thread API (seconds)"
+      }
+    },
+    "acrLoginServer": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "ACR login server (e.g. myacr.azurecr.io)"
+      }
+    },
+    "aadGroupTier1Id": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Object ID of the AAD security group for Tier 1 (read-only / triage) users"
+      }
+    },
+    "aadGroupTier1Name": {
+      "type": "string",
+      "defaultValue": "Tier1-Triage",
+      "metadata": {
+        "description": "Display label for the Tier 1 group (shown to users)"
+      }
+    },
+    "aadGroupTier1Agents": {
+      "type": "string",
+      "defaultValue": "alert-listing-triage,investigation-rca,alert-creation,report-sending,o365-tenant-alerts,azure-service-health",
+      "metadata": {
+        "description": "Comma-separated SRE sub-agent names Tier 1 may invoke"
+      }
+    },
+    "aadGroupTier2Id": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Object ID of the AAD security group for Tier 2 (operators) users"
+      }
+    },
+    "aadGroupTier2Name": {
+      "type": "string",
+      "defaultValue": "Tier2-Operators",
+      "metadata": {
+        "description": "Display label for the Tier 2 group"
+      }
+    },
+    "aadGroupTier2Agents": {
+      "type": "string",
+      "defaultValue": "alert-listing-triage,investigation-rca,alert-creation,report-sending,diagram-visualisation,o365-tenant-alerts,azure-service-health",
+      "metadata": {
+        "description": "Comma-separated SRE sub-agent names Tier 2 may invoke"
+      }
+    },
+    "mfaTtlSeconds": {
+      "type": "string",
+      "defaultValue": "3600",
+      "metadata": {
+        "description": "How long an MFA verification stays valid (seconds)"
+      }
+    },
+    "totpIssuer": {
+      "type": "string",
+      "defaultValue": "AUT-SRE-Agent",
+      "metadata": {
+        "description": "Issuer label shown in the user's authenticator app"
+      }
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.App/containerApps",
+      "apiVersion": "2024-03-01",
+      "name": "[parameters('proxyAppName')]",
+      "location": "[parameters('location')]",
+      "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": {
+          "[format('{0}', parameters('userAssignedIdentityResourceId'))]": {}
+        }
+      },
+      "properties": {
+        "managedEnvironmentId": "[resourceId('Microsoft.App/managedEnvironments', parameters('environmentName'))]",
+        "configuration": {
+          "activeRevisionsMode": "Single",
+          "registries": "[if(not(equals(parameters('acrLoginServer'), '')), createArray(createObject('server', parameters('acrLoginServer'), 'identity', parameters('userAssignedIdentityResourceId'))), createArray())]",
+          "ingress": {
+            "external": true,
+            "targetPort": 3978,
+            "transport": "http",
+            "allowInsecure": false
+          }
+        },
+        "template": {
+          "containers": [
+            {
+              "name": "sre-teams-proxy",
+              "image": "[parameters('containerImage')]",
+              "resources": {
+                "cpu": "[json('0.5')]",
+                "memory": "1Gi"
+              },
+              "env": [
+                {
+                  "name": "MicrosoftAppId",
+                  "value": "[parameters('microsoftAppId')]"
+                },
+                {
+                  "name": "MicrosoftAppType",
+                  "value": "[parameters('microsoftAppType')]"
+                },
+                {
+                  "name": "MicrosoftAppTenantId",
+                  "value": "[parameters('microsoftAppTenantId')]"
+                },
+                {
+                  "name": "SRE_PLATFORM_URL",
+                  "value": "[parameters('srePlatformUrl')]"
+                },
+                {
+                  "name": "SRE_PLATFORM_AUDIENCE",
+                  "value": "[parameters('srePlatformAudience')]"
+                },
+                {
+                  "name": "SRE_AGENT_NAME",
+                  "value": "sre-orchestrator"
+                },
+                {
+                  "name": "AZURE_CLIENT_ID",
+                  "value": "[parameters('userAssignedIdentityClientId')]"
+                },
+                {
+                  "name": "POLL_INTERVAL_SECONDS",
+                  "value": "[parameters('pollIntervalSeconds')]"
+                },
+                {
+                  "name": "POLL_TIMEOUT_SECONDS",
+                  "value": "[parameters('pollTimeoutSeconds')]"
+                },
+                {
+                  "name": "PORT",
+                  "value": "3978"
+                },
+                {
+                  "name": "AAD_GROUP_TIER1_ID",
+                  "value": "[parameters('aadGroupTier1Id')]"
+                },
+                {
+                  "name": "AAD_GROUP_TIER1_NAME",
+                  "value": "[parameters('aadGroupTier1Name')]"
+                },
+                {
+                  "name": "AAD_GROUP_TIER1_AGENTS",
+                  "value": "[parameters('aadGroupTier1Agents')]"
+                },
+                {
+                  "name": "AAD_GROUP_TIER2_ID",
+                  "value": "[parameters('aadGroupTier2Id')]"
+                },
+                {
+                  "name": "AAD_GROUP_TIER2_NAME",
+                  "value": "[parameters('aadGroupTier2Name')]"
+                },
+                {
+                  "name": "AAD_GROUP_TIER2_AGENTS",
+                  "value": "[parameters('aadGroupTier2Agents')]"
+                },
+                {
+                  "name": "MFA_TTL_SECONDS",
+                  "value": "[parameters('mfaTtlSeconds')]"
+                },
+                {
+                  "name": "TOTP_ISSUER",
+                  "value": "[parameters('totpIssuer')]"
+                },
+                {
+                  "name": "AUTH_DISABLED",
+                  "value": "false"
+                }
+              ]
+            }
+          ],
+          "scale": {
+            "minReplicas": 1,
+            "maxReplicas": 3,
+            "rules": [
+              {
+                "name": "http-scaling",
+                "http": {
+                  "metadata": {
+                    "concurrentRequests": "20"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "proxyFqdn": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.App/containerApps', parameters('proxyAppName')), '2024-03-01').configuration.ingress.fqdn]"
+    },
+    "proxyUrl": {
+      "type": "string",
+      "value": "[format('https://{0}', reference(resourceId('Microsoft.App/containerApps', parameters('proxyAppName')), '2024-03-01').configuration.ingress.fqdn)]"
+    },
+    "proxyMessagesEndpoint": {
+      "type": "string",
+      "value": "[format('https://{0}/api/messages', reference(resourceId('Microsoft.App/containerApps', parameters('proxyAppName')), '2024-03-01').configuration.ingress.fqdn)]"
+    }
+  }
+}

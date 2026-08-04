@@ -1,0 +1,51 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Local config and auth material
+.env
+*.env
+.env.*
+!.env.example
+!values.example.env
+.deployed.env
+.device_code.tmp
+.azure/
+
+# Logs and generated scratch
+*.log
+logs_*.txt
+deploy_output.txt
+_*.json
+_*.txt
+_*.py
+.proxy_params.json
+
+# Build outputs and archives
+*.zip
+*.tar.gz
+*.tgz
+*.gz
+appPackage.zip
+
+# Generated ARM templates from az bicep build
+infra/*.json
+!infra/proxy.json
+
+# Vendor / local lab payloads
+simulation/nagios-xi/
+simulation/nagios-xi-src/
+simulation/nagios-xi-*.tar.gz
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
