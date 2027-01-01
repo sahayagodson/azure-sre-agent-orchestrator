@@ -674,24 +674,30 @@ async def handle_user_message(user_id: str, display_name: str, text: str,
         return "Session ended. Send any message to start a new one.", []
 
     # Prefix with user identity so the SRE orchestrator knows who is asking
-    prefixed = f"[TEAMS_USER: {display_name}] {text}"
+    # Untrusted text must not be able to forge the proxy's control tags.
+    text = auth.neutralise_control_tags(text)
+    safe_name = re.sub(r"[\[\]\r\n]", " ", display_name)
+    prefixed = f"[TEAMS_USER: {safe_name}] {text}"
     # Inject allowed-agent list so the orchestrator enforces tier ACL
     if allowed_agents:
         prefixed = f"[ALLOWED_AGENTS: {','.join(sorted(allowed_agents))}] {prefixed}"
 
+    # Alert results are only shared between users with the same permissions
+    alert_scope = ",".join(sorted(allowed_agents or ()))
+
     # Inject cached alert snapshot for alert-listing requests to speed up repeat scans
     if _is_alert_listing_request(text):
-        cached = await sessions.get_cached_alerts()
+        cached = await sessions.get_cached_alerts(alert_scope)
         if cached:
             age = int(time.time() - cached.get("timestamp", 0))
-            prefixed = f"[CACHED_ALERTS: {json.dumps(cached['alerts'])}] [CACHE_AGE: {age}s] {prefixed}"
+            prefixed = f"[CACHED_ALERTS: {auth.neutralise_control_tags(json.dumps(cached['alerts']))}] [CACHE_AGE: {age}s] {prefixed}"
             logger.info("Injected cached alerts (age=%ds, count=%d) for user %s",
                         age, len(cached.get("alerts", [])), user_id[:8])
 
     # Inject session context from previous thread so orchestrator has continuity
     prev_context = await sessions.get_session_context(user_id)
     if prev_context:
-        prefixed = f"[SESSION_CONTEXT: {prev_context}] {prefixed}"
+        prefixed = f"[SESSION_CONTEXT: {auth.neutralise_control_tags(prev_context)}] {prefixed}"
         logger.info("Injected session context (%d chars) for user %s",
                     len(prev_context), user_id[:8])
 
@@ -722,7 +728,7 @@ async def handle_user_message(user_id: str, display_name: str, text: str,
                 "timestamp": time.time(),
                 "alerts": reply_text,
                 "thread_id": thread_id,
-            })
+            }, alert_scope)
             logger.info("Cached alert results for cross-user reuse")
         except Exception:
             logger.warning("Failed to cache alert results", exc_info=True)
@@ -1014,14 +1020,14 @@ async def handle_messages(request: web.Request) -> web.Response:
             if member.get("id") != recipient_id:
                 welcome = (
                     "👋 Hello! I'm the **AUT SRE Agent**.\n\n"
-                    "🔐 **First-time setup:** Send any message and I'll walk you "
-                    "through MFA enrollment with Microsoft Authenticator.\n\n"
-                    "Once verified, I can help you with:\n"
+                    "🔐 You're signed in through Microsoft Teams, and your access "
+                    "depends on your Entra ID groups.\n\n"
+                    "I can help you with:\n"
                     "• **List Alerts** — View active Azure Monitor alerts\n"
                     "• **Investigate** — Deep-dive into incidents\n"
                     "• **Report Outage** — Document and communicate issues\n"
                     "• **Manage Alert Rules** — Create/modify alert configurations\n\n"
-                    "Useful commands: `/whoami` · `/reset` (re-enroll MFA)"
+                    "Useful command: `/whoami`"
                 )
                 if service_url and conversation_id:
                     bf_token = await get_bf_token()

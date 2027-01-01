@@ -34,6 +34,7 @@ import re
 import zlib  # noqa: F401  (kept for future pako-encoded payloads)
 from dataclasses import dataclass
 from typing import Optional
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -74,7 +75,7 @@ class ImageRef:
     data_uri: Optional[str] = None   # already-inlined data URI
     name: str = "diagram"
     content_type: str = "image/png"
-    needs_auth: bool = True          # whether to send the SRE bearer token
+    needs_auth: bool = False         # whether to send the SRE bearer token
 
 
 # Markdown image: ![alt](url)
@@ -138,11 +139,15 @@ def extract_from_message(msg: dict) -> list[ImageRef]:
                 ct = next((inner[k] for k in _CT_KEYS if inner.get(k)), ct) or ct
                 name = next((inner[k] for k in _NAME_KEYS if inner.get(k)), name) or name
             if url and any(ct.startswith(p) for p in _IMAGE_CT_PREFIXES):
-                refs.append(ImageRef(url=_resolve_url(url), name=name, content_type=ct))
+                resolved = _resolve_url(url)
+                refs.append(ImageRef(url=resolved, name=name, content_type=ct,
+                                     needs_auth=_url_needs_auth(resolved)))
             elif url and url.lower().split("?", 1)[0].endswith(
                 (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")
             ):
-                refs.append(ImageRef(url=_resolve_url(url), name=name, content_type=_guess_ct(url)))
+                resolved = _resolve_url(url)
+                refs.append(ImageRef(url=resolved, name=name, content_type=_guess_ct(url),
+                                     needs_auth=_url_needs_auth(resolved)))
 
     # (2) Markdown image refs in body text.
     text = msg.get("text") or msg.get("content") or ""
@@ -189,6 +194,12 @@ def extract_from_message(msg: dict) -> list[ImageRef]:
             refs.append(ImageRef(url=resolved, name="diagram",
                                  content_type=_guess_ct(resolved),
                                  needs_auth=_url_needs_auth(resolved)))
+
+    # Agent output can echo untrusted text, so only keep images from known hosts.
+    blocked = [r for r in refs if r.url and not _is_allowed_url(r.url)]
+    if blocked:
+        logger.warning("Dropped %d image ref(s) from untrusted hosts", len(blocked))
+        refs = [r for r in refs if not r.url or _is_allowed_url(r.url)]
 
     # Diagnostic dump if we expected an image and didn't find one.
     if looks_image_ish and not refs:
@@ -266,7 +277,8 @@ async def fetch_as_data_uri(
         return None
 
     headers: dict[str, str] = {"Accept": "image/*,*/*;q=0.5"}
-    if ref.needs_auth and sre_token:
+    # Re-check the destination here so the token can only go to the SRE platform.
+    if ref.needs_auth and sre_token and _url_needs_auth(ref.url):
         headers["Authorization"] = f"Bearer {sre_token}"
 
     try:
@@ -351,11 +363,38 @@ def _guess_ct(url: str) -> str:
     return "image/png"
 
 
+# Extra https hosts that images may be loaded from (comma-separated).
+_PUBLIC_IMAGE_HOSTS = {
+    "mermaid.ink", "raw.githubusercontent.com", "i.imgur.com", "imgur.com",
+} | {
+    h.strip().lower()
+    for h in os.environ.get("IMAGE_ALLOWED_HOSTS", "").split(",") if h.strip()
+}
+
+
+def _origin(url: str) -> Optional[tuple[str, str, int]]:
+    """Return (scheme, host, port), or None if the URL is malformed or ambiguous."""
+    if not url or "\\" in url or any(c.isspace() or ord(c) < 32 for c in url):
+        return None
+    try:
+        parts = urlsplit(url)
+        scheme = parts.scheme.lower()
+        if scheme not in ("http", "https") or not parts.hostname or "@" in parts.netloc:
+            return None
+        return scheme, parts.hostname, parts.port or (443 if scheme == "https" else 80)
+    except ValueError:
+        return None
+
+
 def _url_needs_auth(url: str) -> bool:
-    """Public hosts (mermaid.ink, GitHub raw, etc.) don't need a bearer token."""
-    public_hosts = (
-        "mermaid.ink", "raw.githubusercontent.com",
-        "i.imgur.com", "imgur.com",
-    )
-    low = url.lower()
-    return not any(h in low for h in public_hosts)
+    """Only the SRE platform's own origin may ever receive the bearer token."""
+    origin = _origin(url)
+    return origin is not None and origin == _origin(_SRE_BASE)
+
+
+def _is_allowed_url(url: str) -> bool:
+    """True for the SRE platform itself and allow-listed public https hosts."""
+    if _url_needs_auth(url):
+        return True
+    origin = _origin(url)
+    return origin is not None and origin[0] == "https" and origin[1] in _PUBLIC_IMAGE_HOSTS

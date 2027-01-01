@@ -98,7 +98,7 @@ def main():
     existing = run(f"az acr show --name {ACR_NAME} --resource-group {RESOURCE_GROUP} -o tsv --query name 2>nul", check=False)
     if not existing or existing != ACR_NAME:
         print(f"    Creating ACR: {ACR_NAME}")
-        run(f"az acr create --name {ACR_NAME} --resource-group {RESOURCE_GROUP} --location {LOCATION} --sku Basic --admin-enabled true")
+        run(f"az acr create --name {ACR_NAME} --resource-group {RESOURCE_GROUP} --location {LOCATION} --sku Basic --admin-enabled false")
     else:
         print(f"    ACR exists: {ACR_NAME}")
 

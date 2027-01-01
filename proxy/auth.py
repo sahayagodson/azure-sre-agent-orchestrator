@@ -592,6 +592,19 @@ def _enrollment_message(state: UserAuthState, secret: str, uri: str) -> str:
     )
 
 
+# Tags the proxy uses to pass trusted context to the orchestrator.
+_CONTROL_TAG_RE = __import__("re").compile(
+    r"\[\s*(?=(?:ALLOWED[\s_]*AGENTS|TEAMS[\s_]*USER|SESSION[\s_]*CONTEXT|"
+    r"CACHED[\s_]*ALERTS|CACHE[\s_]*AGE)\b)",
+    __import__("re").IGNORECASE,
+)
+
+
+def neutralise_control_tags(text: str) -> str:
+    """Stop untrusted text from imitating the proxy's own [TAG: ...] prefixes."""
+    return _CONTROL_TAG_RE.sub("(", text or "")
+
+
 def filter_query_for_agents(text: str, allowed_agents: set[str]) -> Optional[str]:
     """
     Optional second-level guard: if the user explicitly invokes a specific

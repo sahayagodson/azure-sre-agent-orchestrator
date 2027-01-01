@@ -13,7 +13,7 @@ Teams User
 Bot Service  (<BOT_SERVICE_NAME>)
     ↓
 Proxy Container App  (sre-teams-proxy)
-    ↓  JWT validate → AAD group check → TOTP MFA → inject [ALLOWED_AGENTS:]
+    ↓  JWT validate → AAD group check → inject [ALLOWED_AGENTS:]
 Thread API  (Azure SRE Agent Platform)
     ↓
 SRE Orchestrator  (agent-0)
@@ -136,13 +136,10 @@ The `[ALLOWED_AGENTS: ...]` tag is injected into every message before it reaches
 
 ---
 
-## MFA (TOTP)
+## MFA
 
-- Every user must enroll a TOTP secret (Microsoft Authenticator / Google Authenticator compatible)
-- Issuer shown in app: `AUT-SRE-Agent` (configurable via `TOTP_ISSUER` env var)
-- Verification cached for `MFA_TTL_SECONDS` = 3600s (1 hour) — user re-enters code hourly
-- Secrets stored in Redis (7-day TTL) so they survive container restarts
-- Redis URL configured via `REDIS_URL` env var
+- MFA is enforced by Entra ID / Conditional Access when the user signs in to Teams, not by the proxy
+- The proxy contains TOTP helper code, but it is not called, so `MFA_TTL_SECONDS` and `TOTP_ISSUER` have no effect
 
 ---
 
@@ -225,5 +222,5 @@ python chat_local.py "List all fired alerts"
 - **Output redaction:** Subscription IDs, tenant IDs, resource paths, internal agent names redacted in all user-facing responses
 - **Session isolation:** No cross-session context leakage
 - **Audit trail:** Every delegation, refusal, security event logged with correlation ID
-- **MFA:** TOTP required per user, verified each session (1-hour cache)
-- **AAD group ACL:** Sub-agent access enforced by proxy before message reaches orchestrator
+- **MFA:** Relies on Entra ID / Conditional Access at Teams sign-in; the proxy does not prompt for a code
+- **AAD group ACL:** The proxy blocks menu picks and `/agent` commands; free-text requests rely on the orchestrator prompt following `[ALLOWED_AGENTS:]`

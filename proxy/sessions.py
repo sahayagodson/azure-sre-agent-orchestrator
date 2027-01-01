@@ -160,41 +160,40 @@ ALERT_CACHE_KEY = "sre-proxy:alert-cache"
 ALERT_CACHE_TTL_SECONDS = int(os.environ.get("ALERT_CACHE_TTL_SECONDS", "120"))
 
 # In-memory fallback for alert cache
-_alert_cache: Optional[tuple[float, dict]] = None
+_alert_cache: dict[str, tuple[float, dict]] = {}
 
 
-async def get_cached_alerts() -> Optional[dict]:
-    """Return the shared alert cache if still valid, else None."""
-    global _alert_cache
+async def get_cached_alerts(scope: str) -> Optional[dict]:
+    """Return the alert cache for one permission scope if still valid, else None."""
     r = await _init_redis()
     if r is not None:
         try:
-            raw = await r.get(ALERT_CACHE_KEY)
+            raw = await r.get(f"{ALERT_CACHE_KEY}:{scope}")
             if raw:
                 return json.loads(raw)
         except Exception:
             logger.warning("Alert cache get failed", exc_info=True)
     # Fallback to in-memory
-    if _alert_cache is not None:
-        expires_at, payload = _alert_cache
+    entry = _alert_cache.get(scope)
+    if entry is not None:
+        expires_at, payload = entry
         if expires_at > time.time():
             return payload
-        _alert_cache = None
+        _alert_cache.pop(scope, None)
     return None
 
 
-async def set_cached_alerts(payload: dict) -> None:
-    """Store the alert scan results in shared cache (2-min TTL)."""
-    global _alert_cache
+async def set_cached_alerts(payload: dict, scope: str) -> None:
+    """Store alert results for users with the same permission scope (2-min TTL)."""
     r = await _init_redis()
     if r is not None:
         try:
-            await r.setex(ALERT_CACHE_KEY, ALERT_CACHE_TTL_SECONDS, json.dumps(payload))
+            await r.setex(f"{ALERT_CACHE_KEY}:{scope}", ALERT_CACHE_TTL_SECONDS, json.dumps(payload))
             return
         except Exception:
             logger.warning("Alert cache set failed", exc_info=True)
     # Fallback
-    _alert_cache = (time.time() + ALERT_CACHE_TTL_SECONDS, payload)
+    _alert_cache[scope] = (time.time() + ALERT_CACHE_TTL_SECONDS, payload)
 
 
 # ---------------------------------------------------------------------------
